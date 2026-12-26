@@ -139,13 +139,14 @@ type fakeATV struct {
 
 	signingKey ed25519.PrivateKey
 
-	mu           sync.Mutex
-	clientLTPK   []byte
-	clientID     []byte
-	hidCommands  []int64
-	systemStatus int64
-	eventConn    net.Conn
-	eventCipher  *hap.Cipher
+	mu            sync.Mutex
+	clientLTPK    []byte
+	clientID      []byte
+	hidCommands   []int64
+	mediaCommands []int64
+	systemStatus  int64
+	eventConn     net.Conn
+	eventCipher   *hap.Cipher
 }
 
 func newFakeATV(t *testing.T) *fakeATV {
@@ -396,6 +397,13 @@ func (a *fakeATV) handleOpack(conn net.Conn, cipher *hap.Cipher, message map[str
 		a.hidCommands = append(a.hidCommands, command<<8|buttonState)
 		a.mu.Unlock()
 		a.respond(conn, cipher, message, map[string]any{})
+	case "_mcc":
+		content, _ := message["_c"].(map[string]any)
+		command, _ := content["_mcc"].(int64)
+		a.mu.Lock()
+		a.mediaCommands = append(a.mediaCommands, command)
+		a.mu.Unlock()
+		a.respond(conn, cipher, message, map[string]any{})
 	default:
 		a.respond(conn, cipher, message, map[string]any{})
 	}
@@ -507,6 +515,20 @@ func TestPairConnectAndControl(t *testing.T) {
 		if hid[i] != want[i] {
 			t.Fatalf("hid commands = %v, want %v", hid, want)
 		}
+	}
+
+	// Explicit play and pause.
+	if err := client.MediaControl(ctx, MediaPause); err != nil {
+		t.Fatal("media pause:", err)
+	}
+	if err := client.MediaControl(ctx, MediaPlay); err != nil {
+		t.Fatal("media play:", err)
+	}
+	atv.mu.Lock()
+	media := append([]int64{}, atv.mediaCommands...)
+	atv.mu.Unlock()
+	if len(media) != 2 || media[0] != 2 || media[1] != 1 {
+		t.Fatalf("media commands = %v, want [2 1]", media)
 	}
 
 	// App list.
